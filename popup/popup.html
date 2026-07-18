@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>推特辅助助手</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <div class="content">
+      <section class="input-section">
+        <div class="account-card">
+          <div class="account-card-body">
+            <div class="account-card-main">
+              <div class="account-profile">
+                <div class="account-avatar-slot">
+                  <img
+                    id="currentAccountAvatar"
+                    class="account-avatar"
+                    src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22%3E%3Crect width=%2280%22 height=%2280%22 fill=%22%23eef3f4%22/%3E%3Ccircle cx=%2240%22 cy=%2230%22 r=%2216%22 fill=%22%2399aab5%22/%3E%3Cpath d=%22M14 68c4-13 16-20 26-20s22 7 26 20%22 fill=%22%2399aab5%22/%3E%3C/svg%3E"
+                    alt="Current account avatar"
+                  >
+                </div>
+                <div class="account-card-copy">
+                  <div class="account-name-row">
+                    <div id="currentAccountValue" class="account-card-value" data-i18n="currentAccountDetecting">Detecting current account...</div>
+                  </div>
+                  <div id="currentAccountHandle" class="account-card-handle">@loading</div>
+                  <div id="currentAccountSecondary" class="account-card-secondary"></div>
+                </div>
+              </div>
+              <select id="langSelect" class="lang-select">
+                <option value="en">EN</option>
+                <option value="zh">简中</option>
+                <option value="zh-TW">繁中</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="input-wrapper hidden">
+          <div class="input-row">
+            <div class="input-group">
+              <span class="input-prefix">@</span>
+              <input
+                type="text"
+                id="screenNameInput"
+                class="screen-name-input"
+                placeholder="your_X_username"
+                autocomplete="off"
+              >
+              <button id="clearInputBtn" type="button" class="input-clear" aria-label="Clear username">&times;</button>
+            </div>
+            <button id="detectBtn" class="btn btn-detect hidden" data-i18n="detectUsername">Detect</button>
+          </div>
+
+          <div id="recentDropdown" class="recent-dropdown hidden">
+            <div class="recent-header" data-i18n="recentUsernames">Recent</div>
+            <div id="recentList" class="recent-list"></div>
+            <button id="clearHistoryBtn" class="btn-clear" data-i18n="clearHistory">Clear History</button>
+          </div>
+        </div>
+
+        <div id="detectTip" class="detect-tip hidden"></div>
+        <div class="primary-actions">
+          <button id="startBtn" class="btn btn-primary">
+            <span class="btn-text" data-i18n="startCheck">Start Check</span>
+            <span class="btn-loading hidden">
+              <span class="spinner"></span>
+              <span data-i18n="checking">Checking...</span>
+            </span>
+          </button>
+          <button id="clearAllDataBtn" type="button" class="btn btn-danger-soft toolbar-clear-btn" data-i18n="clearAllData">Clear Data</button>
+        </div>
+      </section>
+
+      <section id="progressSection" class="progress-section hidden">
+        <div class="progress-bar">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
+        <p id="progressText" class="progress-text">Loading...</p>
+      </section>
+
+      <section id="errorSection" class="error-section hidden">
+        <div class="error-icon">&#9888;</div>
+        <h3 id="errorTitle" class="error-title">Error</h3>
+        <p id="errorMessage" class="error-message"></p>
+        <p id="errorHint" class="error-hint hidden"></p>
+        <div class="error-buttons">
+          <button id="errorActionBtn" class="btn btn-secondary hidden"></button>
+          <button id="reportIssueBtn" class="btn btn-link hidden" data-i18n="reportIssue">Report Issue</button>
+        </div>
+      </section>
+
+      <section id="resultsSection" class="results-section hidden">
+        <div id="limitWarning" class="limit-warning hidden">
+          <span id="limitWarningText" data-i18n="limitReached"></span>
+          <div class="limit-actions">
+            <button id="continueCheckBtn" class="btn btn-continue" data-i18n="continueCheck">Continue to Check</button>
+            <a id="limitWarningLink" href="#" target="_blank" data-i18n="requestMoreQuota"></a>
+          </div>
+        </div>
+
+        <div class="stats">
+          <div class="stat-item" data-filter="all" role="button" tabindex="0">
+            <span class="stat-value" id="totalCount">0</span>
+            <span class="stat-label" data-i18n="following">Following</span>
+          </div>
+          <div class="stat-item stat-mutual" data-filter="mutual" role="button" tabindex="0">
+            <span class="stat-value" id="mutualCount">0</span>
+            <span class="stat-label" data-i18n="mutual">Mutual</span>
+          </div>
+          <div class="stat-item stat-not-following" data-filter="notFollowing" role="button" tabindex="0">
+            <span class="stat-value" id="notFollowingCount">0</span>
+            <span class="stat-label" data-i18n="notFollowingBack">Not Following Back</span>
+          </div>
+        </div>
+
+        <div class="filter-tabs" role="tablist" aria-label="Result categories">
+          <button class="filter-tab active" type="button" role="tab" aria-selected="true" tabindex="0" aria-controls="userList" data-filter="all" data-i18n="myFollowingTab">My Following</button>
+          <button class="filter-tab" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="userList" data-filter="mutual" data-i18n="mutual">Mutual</button>
+          <button class="filter-tab" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="userList" data-filter="notFollowing" data-i18n="notFollowingBack">Not Following Back</button>
+          <button class="filter-tab" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="userList" data-filter="trackedTargets" data-i18n="trackedTargets">Tracked Targets</button>
+          <button class="filter-tab" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="userList" data-filter="pendingTargets" data-i18n="pendingFollowBackTitle">Pending Follow Back</button>
+          <button class="filter-tab" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="userList" data-filter="cancelledTargets" data-i18n="followedThenUnfollowedTitle">Followed Then Unfollowed</button>
+        </div>
+
+        <div id="userList" class="user-list" role="tabpanel"></div>
+        <p id="lastCheckInfo" class="last-check-info"></p>
+
+        <section id="mutualTargetsSection" class="mutual-targets-section hidden">
+          <div class="tracking-header">
+            <div>
+              <h3 class="tracking-title" data-i18n="mutualTargetsTitle">Mutual Targets</h3>
+              <p class="tracking-desc" data-i18n="mutualTargetsDesc">Mark users in the list below as mutual targets. Future checks will track whether they still have not followed back, or followed back and later unfollowed.</p>
+            </div>
+          </div>
+
+          <div class="tracking-stats">
+            <div class="tracking-stat-card">
+              <span class="tracking-stat-value" id="trackedTargetCount">0</span>
+              <span class="tracking-stat-label" data-i18n="trackedTargets">Tracked Targets</span>
+            </div>
+            <div class="tracking-stat-card">
+              <span class="tracking-stat-value" id="pendingTargetCount">0</span>
+              <span class="tracking-stat-label" data-i18n="pendingFollowBackTitle">Pending Follow Back</span>
+            </div>
+            <div class="tracking-stat-card">
+              <span class="tracking-stat-value" id="cancelledTargetCount">0</span>
+              <span class="tracking-stat-label" data-i18n="followedThenUnfollowedTitle">Followed Then Unfollowed</span>
+            </div>
+          </div>
+
+          <div id="trackedTargetsEmpty" class="tracking-empty hidden">
+            <strong data-i18n="noTrackedTargets">No tracked targets yet</strong>
+            <p data-i18n="noTrackedTargetsDesc">Run a check, then click the target button on any user row you want to track.</p>
+          </div>
+
+          <div class="tracking-block">
+            <div class="tracking-block-header">
+              <h4 data-i18n="trackedTargets">Tracked Targets</h4>
+            </div>
+            <div id="trackedTargetsList" class="tracking-list"></div>
+          </div>
+
+          <div class="tracking-block">
+            <div class="tracking-block-header">
+              <h4 data-i18n="pendingFollowBackTitle">Pending Follow Back</h4>
+            </div>
+            <div id="pendingTargetsList" class="tracking-list"></div>
+          </div>
+
+          <div class="tracking-block">
+            <div class="tracking-block-header">
+              <h4 data-i18n="followedThenUnfollowedTitle">Followed Then Unfollowed</h4>
+            </div>
+            <div id="cancelledTargetsList" class="tracking-list"></div>
+          </div>
+        </section>
+      </section>
+
+      <section id="emptyState" class="empty-state">
+        <div class="empty-icon">&#128269;</div>
+        <h3 data-i18n="noResults">No results yet</h3>
+        <p data-i18n="noResultsDesc">Click "Start Check" to scan your following list.</p>
+      </section>
+    </div>
+  </div>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
