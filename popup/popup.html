@@ -126,6 +126,19 @@
           <button class="filter-tab" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="userList" data-filter="cancelledTargets" data-i18n="followedThenUnfollowedTitle">Followed Then Unfollowed</button>
         </div>
 
+        <div id="resultsSearchSection" class="results-search hidden">
+          <div id="resultsSearchGroup" class="input-group results-search-group">
+            <input
+              id="resultsSearchInput"
+              class="results-search-input"
+              type="search"
+              autocomplete="off"
+              spellcheck="false"
+            >
+            <button id="resultsSearchClearBtn" class="input-clear" type="button">x</button>
+          </div>
+        </div>
+
         <div id="userList" class="user-list" role="tabpanel"></div>
         <p id="lastCheckInfo" class="last-check-info"></p>
 
@@ -185,6 +198,26 @@
         <h3 data-i18n="noResults">No results yet</h3>
         <p data-i18n="noResultsDesc">Click "Start Check" to scan your following list.</p>
       </section>
+    </div>
+
+    <div id="confirmDialogBackdrop" class="confirm-dialog-backdrop hidden">
+      <div
+        id="confirmDialog"
+        class="confirm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirmDialogTitle"
+        aria-describedby="confirmDialogMessage"
+      >
+        <div class="confirm-dialog-header">
+          <h3 id="confirmDialogTitle" class="confirm-dialog-title">Clear Data</h3>
+        </div>
+        <p id="confirmDialogMessage" class="confirm-dialog-message"></p>
+        <div class="confirm-dialog-actions">
+          <button id="confirmDialogCancelBtn" type="button" class="btn btn-secondary">Cancel</button>
+          <button id="confirmDialogConfirmBtn" type="button" class="btn btn-danger-soft">Clear Data</button>
+        </div>
+      </div>
     </div>
   </div>
 

@@ -21,7 +21,7 @@
   const DEFAULT_PANEL_WIDTH = 420;
   const PANEL_MIN_WIDTH = 320;
   const PANEL_MAX_WIDTH = 960;
-  const PANEL_HEADER_HEIGHT = 48;
+  const PANEL_HEADER_HEIGHT = 60;
   const PANEL_MIN_BODY_HEIGHT = 360;
   const PANEL_MAX_BODY_HEIGHT = 900;
   const VIEWPORT_MARGIN = 16;
@@ -398,11 +398,12 @@
 
         .xfc-panel-toolbar {
           height: ${PANEL_HEADER_HEIGHT}px;
+          box-sizing: border-box;
           display: flex;
           align-items: center;
           justify-content: space-between;
           gap: 12px;
-          padding: 0 16px 0 18px;
+          padding: 8px 16px 8px 18px;
           background: linear-gradient(180deg, #fdfefe 0%, #f7fbff 100%);
           border-bottom: 1px solid #eff3f4;
           cursor: grab;

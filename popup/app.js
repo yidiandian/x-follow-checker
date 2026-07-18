@@ -1,6 +1,6 @@
 // Popup UI logic for Twitter Assistant
 
-import { t, setLanguage } from '../utils/i18n.js';
+import { t, setLanguage, getLanguage } from '../utils/i18n.js';
 import * as storage from '../utils/storage.js';
 import { saveQueryIds } from '../utils/api.js';
 import { scrollToShowElement } from './scroll.js';
@@ -48,6 +48,12 @@ const elements = {
   errorHint: null,
   errorActionBtn: null,
   reportIssueBtn: null,
+  confirmDialogBackdrop: null,
+  confirmDialog: null,
+  confirmDialogTitle: null,
+  confirmDialogMessage: null,
+  confirmDialogCancelBtn: null,
+  confirmDialogConfirmBtn: null,
   resultsSection: null,
   limitWarning: null,
   limitWarningText: null,
@@ -57,6 +63,10 @@ const elements = {
   totalCount: null,
   mutualCount: null,
   notFollowingCount: null,
+  resultsSearchSection: null,
+  resultsSearchGroup: null,
+  resultsSearchInput: null,
+  resultsSearchClearBtn: null,
   filterTabsBar: null,
   filterTabs: null,
   userList: null,
@@ -87,7 +97,42 @@ let lastErrorInfo = null;
 let currentAccount = null;
 let currentAccountError = null;
 let isDetectingCurrentAccount = false;
+let confirmDialogState = null;
+let confirmDialogResolver = null;
+let confirmDialogPreviousFocus = null;
 const DEFAULT_ACCOUNT_AVATAR = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22%3E%3Crect width=%2280%22 height=%2280%22 fill=%22%23eef3f4%22/%3E%3Ccircle cx=%2240%22 cy=%2230%22 r=%2216%22 fill=%22%2399aab5%22/%3E%3Cpath d=%22M14 68c4-13 16-20 26-20s22 7 26 20%22 fill=%22%2399aab5%22/%3E%3C/svg%3E';
+const SEARCHABLE_FILTERS = new Set([
+  'notFollowing',
+  'trackedTargets',
+  'pendingTargets',
+  'cancelledTargets'
+]);
+const resultSearchValues = {
+  notFollowing: '',
+  trackedTargets: '',
+  pendingTargets: '',
+  cancelledTargets: ''
+};
+const RESULT_SEARCH_COPY = {
+  en: {
+    placeholder: 'Search by name or @handle',
+    empty: 'No matching users found.',
+    emptyList: 'No users in this list.',
+    clear: 'Clear search'
+  },
+  zh: {
+    placeholder: '搜索用户名或账号',
+    empty: '没有找到匹配的用户。',
+    emptyList: '当前列表暂无用户。',
+    clear: '清空搜索'
+  },
+  'zh-TW': {
+    placeholder: '搜尋用戶名稱或帳號',
+    empty: '沒有找到相符的使用者。',
+    emptyList: '目前清單中沒有使用者。',
+    clear: '清除搜尋'
+  }
+};
 
 function resolveCurrentAccountAvatar(profileImage) {
   const avatar = String(profileImage || '').trim();
@@ -140,6 +185,93 @@ function isEventInsideSelector(event, selector) {
   return Boolean(event.target?.closest?.(selector));
 }
 
+function getResultSearchCopy() {
+  return RESULT_SEARCH_COPY[getLanguage()] || RESULT_SEARCH_COPY.en;
+}
+
+function isSearchableFilter(filter = currentFilter) {
+  return SEARCHABLE_FILTERS.has(filter);
+}
+
+function normalizeSearchText(value) {
+  return String(value || '')
+    .trim()
+    .replace(/^[@\uFF20]+/, '')
+    .toLowerCase();
+}
+
+function clearResultSearchValues() {
+  Object.keys(resultSearchValues).forEach((filter) => {
+    resultSearchValues[filter] = '';
+  });
+}
+
+function renderConfirmDialog() {
+  if (!elements.confirmDialogBackdrop || !elements.confirmDialogTitle || !elements.confirmDialogMessage) {
+    return;
+  }
+
+  if (!confirmDialogState) {
+    elements.confirmDialogBackdrop.classList.add('hidden');
+    return;
+  }
+
+  elements.confirmDialogTitle.textContent = t(confirmDialogState.titleKey);
+  elements.confirmDialogMessage.textContent = t(
+    confirmDialogState.messageKey,
+    confirmDialogState.messageParams || {}
+  );
+  elements.confirmDialogCancelBtn.textContent = t(confirmDialogState.cancelKey || 'cancelAction');
+  elements.confirmDialogConfirmBtn.textContent = t(confirmDialogState.confirmKey || 'clearAllData');
+  elements.confirmDialogBackdrop.classList.remove('hidden');
+}
+
+function closeConfirmDialog(confirmed = false) {
+  if (!confirmDialogState && !confirmDialogResolver) {
+    return;
+  }
+
+  const resolver = confirmDialogResolver;
+  confirmDialogState = null;
+  confirmDialogResolver = null;
+  renderConfirmDialog();
+
+  if (confirmDialogPreviousFocus?.focus) {
+    confirmDialogPreviousFocus.focus();
+  }
+  confirmDialogPreviousFocus = null;
+
+  resolver?.(confirmed);
+}
+
+function openConfirmDialog(options) {
+  if (!elements.confirmDialogBackdrop || !elements.confirmDialogCancelBtn || !elements.confirmDialogConfirmBtn) {
+    return Promise.resolve(confirm(t(options.messageKey, options.messageParams || {})));
+  }
+
+  if (confirmDialogResolver) {
+    closeConfirmDialog(false);
+  }
+
+  confirmDialogPreviousFocus = pageDocument.activeElement;
+  confirmDialogState = {
+    titleKey: options.titleKey,
+    messageKey: options.messageKey,
+    messageParams: options.messageParams || null,
+    confirmKey: options.confirmKey || 'clearAllData',
+    cancelKey: options.cancelKey || 'cancelAction'
+  };
+  renderConfirmDialog();
+
+  requestAnimationFrame(() => {
+    elements.confirmDialogCancelBtn.focus();
+  });
+
+  return new Promise((resolve) => {
+    confirmDialogResolver = resolve;
+  });
+}
+
 async function initializeApp() {
   try {
     initElements();
@@ -188,6 +320,7 @@ export async function mountPopupApp(options = {}) {
   isRestoringState = false;
   lastErrorInfo = null;
   lastInputUsername = '';
+  clearResultSearchValues();
 
   await initializeApp();
 }
@@ -220,6 +353,12 @@ function initElements() {
   elements.errorHint = getById('errorHint');
   elements.errorActionBtn = getById('errorActionBtn');
   elements.reportIssueBtn = getById('reportIssueBtn');
+  elements.confirmDialogBackdrop = getById('confirmDialogBackdrop');
+  elements.confirmDialog = getById('confirmDialog');
+  elements.confirmDialogTitle = getById('confirmDialogTitle');
+  elements.confirmDialogMessage = getById('confirmDialogMessage');
+  elements.confirmDialogCancelBtn = getById('confirmDialogCancelBtn');
+  elements.confirmDialogConfirmBtn = getById('confirmDialogConfirmBtn');
   elements.resultsSection = getById('resultsSection');
   elements.limitWarning = getById('limitWarning');
   elements.limitWarningText = getById('limitWarningText');
@@ -229,6 +368,10 @@ function initElements() {
   elements.totalCount = getById('totalCount');
   elements.mutualCount = getById('mutualCount');
   elements.notFollowingCount = getById('notFollowingCount');
+  elements.resultsSearchSection = getById('resultsSearchSection');
+  elements.resultsSearchGroup = getById('resultsSearchGroup');
+  elements.resultsSearchInput = getById('resultsSearchInput');
+  elements.resultsSearchClearBtn = getById('resultsSearchClearBtn');
   elements.filterTabsBar = query('.filter-tabs');
   elements.filterTabs = queryAll('.filter-tab');
   elements.userList = getById('userList');
@@ -486,6 +629,82 @@ function setupEventListeners() {
 
   // Clear history button
   elements.clearHistoryBtn.addEventListener('click', handleClearHistory);
+
+  if (elements.confirmDialogCancelBtn) {
+    elements.confirmDialogCancelBtn.addEventListener('click', () => {
+      closeConfirmDialog(false);
+    });
+  }
+
+  if (elements.confirmDialogConfirmBtn) {
+    elements.confirmDialogConfirmBtn.addEventListener('click', () => {
+      closeConfirmDialog(true);
+    });
+  }
+
+  if (elements.confirmDialogBackdrop) {
+    elements.confirmDialogBackdrop.addEventListener('click', (event) => {
+      if (event.target === elements.confirmDialogBackdrop) {
+        closeConfirmDialog(false);
+      }
+    });
+  }
+
+  pageDocument.addEventListener('keydown', (event) => {
+    if (!confirmDialogState) {
+      return;
+    }
+
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeConfirmDialog(false);
+      return;
+    }
+
+    if (event.key === 'Enter' && event.target !== elements.confirmDialogCancelBtn) {
+      event.preventDefault();
+      closeConfirmDialog(true);
+    }
+  });
+
+  if (elements.resultsSearchInput) {
+    elements.resultsSearchInput.addEventListener('input', () => {
+      setCurrentFilterSearchValue(elements.resultsSearchInput.value);
+      updateInputClearState(elements.resultsSearchGroup, elements.resultsSearchInput);
+      if (elements.userList) {
+        elements.userList.scrollTop = 0;
+      }
+      renderUserList();
+      schedulePopupStateSave();
+    });
+
+    elements.resultsSearchInput.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !elements.resultsSearchInput.value) {
+        return;
+      }
+
+      event.preventDefault();
+      setCurrentFilterSearchValue('');
+      setInputValue(elements.resultsSearchInput, '', { moveCaret: false });
+      updateInputClearState(elements.resultsSearchGroup, elements.resultsSearchInput);
+      renderUserList();
+      schedulePopupStateSave();
+    });
+  }
+
+  if (elements.resultsSearchClearBtn) {
+    elements.resultsSearchClearBtn.addEventListener('click', () => {
+      setCurrentFilterSearchValue('');
+      setInputValue(elements.resultsSearchInput, '', { moveCaret: false });
+      updateInputClearState(elements.resultsSearchGroup, elements.resultsSearchInput);
+      elements.resultsSearchInput.focus();
+      if (elements.userList) {
+        elements.userList.scrollTop = 0;
+      }
+      renderUserList();
+      schedulePopupStateSave();
+    });
+  }
 
   if (elements.filterTabsBar) {
     elements.filterTabsBar.addEventListener('wheel', (event) => {
@@ -863,11 +1082,108 @@ function getCurrentFilterDataset() {
   }
 }
 
-function renderTrackingList(container, targets) {
+function getCurrentFilterSearchValue(filter = currentFilter) {
+  if (!isSearchableFilter(filter)) {
+    return '';
+  }
+
+  return resultSearchValues[filter] || '';
+}
+
+function setCurrentFilterSearchValue(value, filter = currentFilter) {
+  if (!isSearchableFilter(filter)) {
+    return;
+  }
+
+  resultSearchValues[filter] = String(value || '');
+}
+
+function syncResultsSearchState() {
+  if (!elements.resultsSearchSection || !elements.resultsSearchInput) {
+    return;
+  }
+
+  const shouldShow = Boolean(currentResults) && isSearchableFilter(currentFilter);
+  elements.resultsSearchSection.classList.toggle('hidden', !shouldShow);
+
+  if (!shouldShow) {
+    elements.resultsSearchInput.value = '';
+    if (elements.resultsSearchGroup) {
+      elements.resultsSearchGroup.classList.remove('has-value');
+    }
+    return;
+  }
+
+  const copy = getResultSearchCopy();
+  const currentValue = getCurrentFilterSearchValue();
+  setInputValue(elements.resultsSearchInput, currentValue, { moveCaret: false });
+  elements.resultsSearchInput.placeholder = copy.placeholder;
+  elements.resultsSearchInput.setAttribute('aria-label', copy.placeholder);
+
+  if (elements.resultsSearchClearBtn) {
+    elements.resultsSearchClearBtn.title = copy.clear;
+    elements.resultsSearchClearBtn.setAttribute('aria-label', copy.clear);
+  }
+
+  updateInputClearState(elements.resultsSearchGroup, elements.resultsSearchInput);
+}
+
+function getFilteredDatasetItems(currentDataset) {
+  const items = Array.isArray(currentDataset?.items) ? currentDataset.items : [];
+  const query = normalizeSearchText(getCurrentFilterSearchValue());
+
+  if (!query) {
+    return items;
+  }
+
+  return items.filter((item) => {
+    const searchTerms = currentDataset.type === 'tracking'
+      ? [
+          item.displayName,
+          item.name,
+          item.screenName,
+          item.username,
+          item.handle,
+          item.targetScreenName,
+          item.targetUsername,
+          item.note,
+          item.targetKey ? String(item.targetKey).replace(/^screen:/i, '') : '',
+          item.profileUrl,
+          item.url
+        ]
+      : [
+          item.name,
+          item.displayName,
+          item.screenName,
+          item.username,
+          item.handle,
+          item.profileUrl,
+          item.url
+        ];
+
+    return searchTerms.some((term) => normalizeSearchText(term).includes(query));
+  });
+}
+
+function getCurrentListEmptyMessage(hasActiveSearch, datasetType) {
+  const copy = getResultSearchCopy();
+
+  if (hasActiveSearch) {
+    return copy.empty;
+  }
+
+  if (datasetType === 'tracking') {
+    return t('emptyTrackedTargets');
+  }
+
+  return copy.emptyList;
+}
+
+function renderTrackingList(container, targets, emptyMessage = t('emptyTrackedTargets')) {
   if (!container) return;
 
   if (!targets.length) {
-    container.innerHTML = `<div class="tracking-list-empty">${escapeHtml(t('emptyTrackedTargets'))}</div>`;
+    container.innerHTML = `<div class="tracking-list-empty">${escapeHtml(emptyMessage)}</div>`;
     return;
   }
 
@@ -985,6 +1301,8 @@ function handleUsernameInputChange(normalizedUsername) {
 
 function resetViewForUsernameChange() {
   currentResults = null;
+  clearResultSearchValues();
+  syncResultsSearchState();
 
   if (currentFilter !== 'all') {
     setFilter('all');
@@ -1070,6 +1388,7 @@ async function handleClearHistory() {
 
     recentUsernames = [];
     currentResults = null;
+    clearResultSearchValues();
 
     hideRecentDropdown();
     hideAllSections();
@@ -1082,21 +1401,31 @@ async function handleClearHistory() {
 }
 
 async function handleClearAllData() {
-  if (confirm(t('clearAllDataConfirm'))) {
-    await storage.clearAllUserData();
-    await storage.clearPopupUiState();
+  const confirmed = await openConfirmDialog({
+    titleKey: 'clearAllData',
+    messageKey: 'clearAllDataConfirm',
+    confirmKey: 'clearAllData',
+    cancelKey: 'cancelAction'
+  });
 
-    recentUsernames = [];
-    currentResults = null;
-
-    hideRecentDropdown();
-    hideAllSections();
-    showSection(elements.emptyState);
-    setScreenNameValue('');
-    elements.lastCheckInfo.textContent = '';
-    lastInputUsername = '';
-    await detectCurrentAccount({ quiet: true, loadCached: false });
+  if (!confirmed) {
+    return;
   }
+
+  await storage.clearAllUserData();
+  await storage.clearPopupUiState();
+
+  recentUsernames = [];
+  currentResults = null;
+  clearResultSearchValues();
+
+  hideRecentDropdown();
+  hideAllSections();
+  showSection(elements.emptyState);
+  setScreenNameValue('');
+  elements.lastCheckInfo.textContent = '';
+  lastInputUsername = '';
+  await detectCurrentAccount({ quiet: true, loadCached: false });
 }
 
 async function handleDetectUsername() {
@@ -1496,6 +1825,8 @@ I need to check more than 1,000 following users.
     time: lastCheck.toLocaleString()
   });
 
+  syncResultsSearchState();
+
   // Render user list
   renderUserList();
   renderMutualTargetSections();
@@ -1521,6 +1852,7 @@ function setFilter(filter) {
     }
   });
 
+  syncResultsSearchState();
   renderUserList();
   schedulePopupStateSave();
 }
@@ -1530,16 +1862,27 @@ function renderUserList() {
 
   const trackingTargets = getMutualTrackingState().targets;
   const currentDataset = getCurrentFilterDataset();
+  const datasetItems = getFilteredDatasetItems(currentDataset);
+  const hasActiveSearch = normalizeSearchText(getCurrentFilterSearchValue()).length > 0;
   const allowTrackingToggle = currentFilter === 'notFollowing';
 
   elements.userList.classList.toggle('is-tracking-list', currentDataset.type === 'tracking');
 
   if (currentDataset.type === 'tracking') {
-    renderTrackingList(elements.userList, currentDataset.items);
+    renderTrackingList(
+      elements.userList,
+      datasetItems,
+      getCurrentListEmptyMessage(hasActiveSearch, 'tracking')
+    );
     return;
   }
 
-  const users = currentDataset.items;
+  const users = datasetItems;
+
+  if (!users.length) {
+    elements.userList.innerHTML = `<div class="user-list-empty">${escapeHtml(getCurrentListEmptyMessage(hasActiveSearch, 'users'))}</div>`;
+    return;
+  }
 
   elements.userList.innerHTML = users.map(user => `
     <div class="user-item" data-screen-name="${user.screenName}" data-user-id="${user.id || ''}">
@@ -1743,6 +2086,13 @@ function updateTranslations() {
   refreshLimitWarningText();
   refreshErrorText();
   renderCurrentAccountState();
+  renderConfirmDialog();
+  syncResultsSearchState();
+
+  if (currentResults && !elements.resultsSection.classList.contains('hidden')) {
+    renderUserList();
+    renderMutualTargetSections();
+  }
 }
 
 function refreshLimitWarningText() {
