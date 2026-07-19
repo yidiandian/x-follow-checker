@@ -9,22 +9,21 @@ export function createHistoryController(context = {}) {
   const getStorage = () => context.storage;
   const t = (...args) => context.t ? context.t(...args) : String(args[0] || '');
 
+  // recentUsernames / selectedIndex stay private to this controller (Phase 1 ownership)
   function getRecentUsernames() {
-    return context.getRecentUsernames?.() || recentUsernames;
+    return recentUsernames;
   }
 
   function setRecentUsernames(usernames) {
     recentUsernames = Array.isArray(usernames) ? usernames.slice() : [];
-    context.setRecentUsernames?.(recentUsernames);
   }
 
   function getSelectedIndex() {
-    return context.getSelectedIndex?.() ?? selectedIndex;
+    return selectedIndex;
   }
 
   function setSelectedIndex(index) {
     selectedIndex = Number.isInteger(index) ? index : -1;
-    context.setSelectedIndex?.(selectedIndex);
   }
 
   function setScreenNameValue(value, options = {}) {

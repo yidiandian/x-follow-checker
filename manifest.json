@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "推特辅助助手",
+  "name": "交个朋友(推特版)",
   "version": "1.0.0",
   "description": "同步当前账号，检查 X.com 上的互关与未回关关系",
 
@@ -27,19 +27,20 @@
     {
       "matches": ["https://x.com/*", "https://twitter.com/*"],
       "js": ["content/content.js"],
+      "type": "module",
       "run_at": "document_idle"
     }
   ],
 
   "web_accessible_resources": [
     {
-      "resources": ["popup/*", "utils/*"],
+      "resources": ["popup/*", "utils/*", "content/*"],
       "matches": ["https://x.com/*", "https://twitter.com/*"]
     }
   ],
 
   "action": {
-    "default_title": "推特辅助助手",
+    "default_title": "交个朋友(推特版)",
     "default_icon": {
       "16": "assets/icon16.png",
       "48": "assets/icon48.png",

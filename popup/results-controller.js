@@ -1,35 +1,29 @@
 import { escapeHtml } from './formatters.js';
 import { normalizeUsername, setInputValue, updateInputClearState } from './input-utils.js';
+import {
+  isSearchableFilter as isSearchableFilterShared,
+  normalizeSearchText as normalizeSearchTextShared,
+  getResultSearchCopy as getResultSearchCopyShared,
+  getFilteredDatasetItems as getFilteredDatasetItemsShared
+} from './results-search.js';
 
 export function createResultsController(context = {}) {
-  const SEARCHABLE_FILTERS = new Set([
-    'notFollowing',
-    'trackedTargets',
-    'pendingTargets',
-    'cancelledTargets'
-  ]);
-
   const getElements = () => context.elements || {};
   const t = (...args) => context.t ? context.t(...args) : String(args[0] || '');
 
   function getResultSearchCopy() {
-    return context.getResultSearchCopy?.() || {
-      placeholder: 'Search',
-      empty: 'No matching users found.',
-      emptyList: 'No users in this list.',
-      clear: 'Clear search'
-    };
+    if (context.getResultSearchCopy) {
+      return context.getResultSearchCopy();
+    }
+    return getResultSearchCopyShared(context.getLanguage?.() || 'en');
   }
 
   function isSearchableFilter(filter = context.getCurrentFilter?.()) {
-    return SEARCHABLE_FILTERS.has(filter);
+    return isSearchableFilterShared(filter);
   }
 
   function normalizeSearchText(value) {
-    return String(value || '')
-      .trim()
-      .replace(/^[@\uFF20]+/, '')
-      .toLowerCase();
+    return normalizeSearchTextShared(value);
   }
 
   function clearResultSearchValues() {
@@ -109,40 +103,7 @@ export function createResultsController(context = {}) {
   }
 
   function getFilteredDatasetItems(currentDataset) {
-    const items = Array.isArray(currentDataset?.items) ? currentDataset.items : [];
-    const query = normalizeSearchText(getCurrentFilterSearchValue());
-
-    if (!query) {
-      return items;
-    }
-
-    return items.filter((item) => {
-      const searchTerms = currentDataset.type === 'tracking'
-        ? [
-            item.displayName,
-            item.name,
-            item.screenName,
-            item.username,
-            item.handle,
-            item.targetScreenName,
-            item.targetUsername,
-            item.note,
-            item.targetKey ? String(item.targetKey).replace(/^screen:/i, '') : '',
-            item.profileUrl,
-            item.url
-          ]
-        : [
-            item.name,
-            item.displayName,
-            item.screenName,
-            item.username,
-            item.handle,
-            item.profileUrl,
-            item.url
-          ];
-
-      return searchTerms.some((term) => normalizeSearchText(term).includes(query));
-    });
+    return getFilteredDatasetItemsShared(currentDataset, getCurrentFilterSearchValue());
   }
 
   function getCurrentListEmptyMessage(hasActiveSearch, datasetType) {
@@ -339,6 +300,20 @@ export function createResultsController(context = {}) {
 
     if (!currentResults) return;
 
+    // Ensure stats exist even if only raw following[] is present.
+    const following = Array.isArray(currentResults.following) ? currentResults.following : [];
+    const mutual = Array.isArray(currentResults.mutual)
+      ? currentResults.mutual
+      : following.filter((u) => Boolean(u?.followedBy));
+    const notFollowingBack = Array.isArray(currentResults.notFollowingBack)
+      ? currentResults.notFollowingBack
+      : following.filter((u) => !u?.followedBy);
+    const stats = currentResults.stats || {
+      total: following.length,
+      mutualCount: mutual.length,
+      notFollowingBackCount: notFollowingBack.length
+    };
+
     context.setCurrentScanProgress?.(null);
     context.setProgressResumeVisible?.(false);
     getElements().limitWarning?.classList.add('hidden');
@@ -346,9 +321,11 @@ export function createResultsController(context = {}) {
     context.getAppClassTarget?.()?.classList?.remove?.('limit-warning-visible');
     getElements().container?.classList.remove('limit-warning-visible');
 
-    if (getElements().totalCount) getElements().totalCount.textContent = currentResults.stats.total;
-    if (getElements().mutualCount) getElements().mutualCount.textContent = currentResults.stats.mutualCount;
-    if (getElements().notFollowingCount) getElements().notFollowingCount.textContent = currentResults.stats.notFollowingBackCount;
+    if (getElements().totalCount) getElements().totalCount.textContent = stats.total ?? following.length;
+    if (getElements().mutualCount) getElements().mutualCount.textContent = stats.mutualCount ?? mutual.length;
+    if (getElements().notFollowingCount) {
+      getElements().notFollowingCount.textContent = stats.notFollowingBackCount ?? notFollowingBack.length;
+    }
 
     const lastCheck = currentResults.timestamp ? new Date(currentResults.timestamp) : new Date();
     if (getElements().lastCheckInfo) {
