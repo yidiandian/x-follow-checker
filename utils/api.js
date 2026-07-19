@@ -336,77 +336,113 @@ export function parseFollowingResponse(response) {
   return { users, nextCursor };
 }
 
-// Maximum users to fetch per batch (to protect API token usage)
-const MAX_USERS_PER_BATCH = 1000;
+const PAGE_DELAY_MIN_MS = 1500;
+const PAGE_DELAY_MAX_MS = 3000;
+const EXTENDED_BREAK_EVERY_PAGES = 20;
+const EXTENDED_BREAK_MIN_MS = 10000;
+const EXTENDED_BREAK_MAX_MS = 20000;
 
-// Fetch following with pagination (supports continuation)
-export async function fetchAllFollowing(userId, csrfToken, onProgress, signal, startCursor = null) {
+// Fetch the following list with lightweight throttling.
+// Defaults still allow a full scan, but callers can cap each session to
+// keep long-running MV3 work in small resumable chunks.
+export async function fetchAllFollowing(
+  userId,
+  csrfToken,
+  onProgress,
+  signal,
+  startCursor = null,
+  options = {}
+) {
   const allUsers = [];
   let cursor = startCursor;
   let page = 0;
+  const seenUserIds = new Set();
+  const seenCursors = new Set(Array.isArray(options.seenCursors) ? options.seenCursors : []);
+  const maxUsers = Number.isFinite(options.maxUsers) ? options.maxUsers : Number.POSITIVE_INFINITY;
+  const maxPages = Number.isFinite(options.maxPages) ? options.maxPages : Number.POSITIVE_INFINITY;
+  const maxDurationMs = Number.isFinite(options.maxDurationMs) ? options.maxDurationMs : Number.POSITIVE_INFINITY;
+  const startedAt = Date.now();
   let hitLimit = false;
   let nextCursorForContinue = null;
 
   while (true) {
-    // Check if cancelled
     if (signal?.aborted) {
       throw new XApiError(ErrorTypes.API_ERROR, 'Check cancelled');
     }
 
-    // Check if we've hit the batch limit
-    if (allUsers.length >= MAX_USERS_PER_BATCH) {
-      hitLimit = true;
-      break;
+    if (cursor && seenCursors.has(cursor)) {
+      throw new XApiError(
+        ErrorTypes.PARSING_ERROR,
+        'Repeated pagination cursor detected while fetching following list.'
+      );
+    }
+
+    if (cursor) {
+      seenCursors.add(cursor);
     }
 
     const response = await fetchFollowingPage(userId, cursor, csrfToken, signal);
     const { users, nextCursor } = parseFollowingResponse(response);
+    nextCursorForContinue = nextCursor || null;
+    const nextUsers = users.filter((user) => {
+      if (!user?.id || seenUserIds.has(user.id)) {
+        return false;
+      }
+      seenUserIds.add(user.id);
+      return true;
+    });
 
-    allUsers.push(...users);
+    allUsers.push(...nextUsers);
     page++;
 
-    // Trim to max limit if exceeded
-    if (allUsers.length > MAX_USERS_PER_BATCH) {
-      allUsers.length = MAX_USERS_PER_BATCH;
+    if (allUsers.length >= maxUsers || page >= maxPages || (Date.now() - startedAt) >= maxDurationMs) {
       hitLimit = true;
-      nextCursorForContinue = nextCursor;
-      break;
     }
 
     if (onProgress) {
       onProgress({
         loaded: allUsers.length,
-        page: page,
-        hitLimit: hitLimit
+        page
       });
     }
 
-    if (!nextCursor || users.length === 0) {
-      // No more users to fetch
+    if (!nextCursor || users.length === 0 || hitLimit) {
       break;
     }
 
     cursor = nextCursor;
-    nextCursorForContinue = nextCursor;
 
-    // Rate limit protection - wait between requests
-    await delay(1000);
+    if (page % EXTENDED_BREAK_EVERY_PAGES === 0) {
+      await delayWithJitter(EXTENDED_BREAK_MIN_MS, EXTENDED_BREAK_MAX_MS);
+    } else {
+      await delayWithJitter(PAGE_DELAY_MIN_MS, PAGE_DELAY_MAX_MS);
+    }
   }
 
-  // Return with metadata
   return {
     users: allUsers,
-    hitLimit: hitLimit,
+    pageCount: page,
     nextCursor: hitLimit ? nextCursorForContinue : null,
-    hasMore: hitLimit && nextCursorForContinue !== null
+    hasMore: hitLimit && Boolean(nextCursorForContinue),
+    hitLimit,
+    repeatedCursor: false,
+    seenCursors: Array.from(seenCursors)
   };
 }
-
-export { MAX_USERS_PER_BATCH };
 
 // Utility function for delays
 function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function getRandomDelay(min, max) {
+  const lower = Math.max(0, Number(min) || 0);
+  const upper = Math.max(lower, Number(max) || lower);
+  return Math.floor(Math.random() * (upper - lower + 1)) + lower;
+}
+
+async function delayWithJitter(min, max) {
+  await delay(getRandomDelay(min, max));
 }
 
 // Fetch verified followers page (uses Followers endpoint)
@@ -684,7 +720,9 @@ export async function getCurrentUser(csrfToken, signal) {
     screenName: viewer.legacy.screen_name,
     name: viewer.legacy.name,
     profileImage: viewer.legacy.profile_image_url_https?.replace('_normal', '_200x200'),
-    verified: viewer.is_blue_verified || viewer.legacy.verified || false
+    verified: viewer.is_blue_verified || viewer.legacy.verified || false,
+    followingCount: viewer.legacy?.friends_count || 0,
+    followersCount: viewer.legacy?.followers_count || 0
   };
 }
 

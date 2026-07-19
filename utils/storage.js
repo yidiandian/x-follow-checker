@@ -12,7 +12,6 @@ const STORAGE_KEYS = {
 };
 
 const MAX_USERNAME_HISTORY = 10;
-const MAX_TARGET_EVENTS = 20;
 let popupStorageAreaPromise = null;
 
 function isExtensionPageContext() {
@@ -63,6 +62,7 @@ function buildTargetKey(user) {
 }
 
 function createTargetRecord(user, now) {
+  const currentFollowedBy = Boolean(user?.followedBy);
   return {
     targetKey: buildTargetKey(user),
     targetUserId: user?.id || user?.targetUserId || null,
@@ -72,13 +72,13 @@ function createTargetRecord(user, now) {
     note: user?.note || '',
     addedAt: now,
     updatedAt: now,
-    currentFollowing: null,
-    currentFollowedBy: null,
-    wasEverMutual: false,
-    firstObservedMutualAt: null,
-    lastObservedMutualAt: null,
+    currentFollowing: user ? true : null,
+    currentFollowedBy,
+    wasEverMutual: currentFollowedBy,
+    firstObservedMutualAt: currentFollowedBy ? now : null,
+    lastObservedMutualAt: currentFollowedBy ? now : null,
     lastUnfollowedAfterMutualAt: null,
-    lastCheckedAt: null,
+    lastCheckedAt: user ? now : null,
     lastSyncedResultTimestamp: null,
     events: []
   };
@@ -107,11 +107,41 @@ function appendTargetEvent(target, eventType, detectedAt) {
     type: eventType,
     detectedAt
   });
-  target.events = nextEvents.slice(-MAX_TARGET_EVENTS);
+  target.events = nextEvents.slice(-20);
 }
 
 function cloneResults(results) {
   return results ? { ...results } : results;
+}
+
+function buildDerivedResults(results) {
+  if (!results) {
+    return results;
+  }
+
+  const following = Array.isArray(results.following) ? results.following.slice() : [];
+  const mutual = following.filter((user) => Boolean(user?.followedBy));
+  const notFollowingBack = following.filter((user) => !user?.followedBy);
+  const isComplete = results.isComplete !== false &&
+    !results.hitLimit &&
+    !results.hasMore &&
+    !results.nextCursor;
+
+  return {
+    ...cloneResults(results),
+    following,
+    mutual,
+    notFollowingBack,
+    stats: {
+      total: following.length,
+      mutualCount: mutual.length,
+      notFollowingBackCount: notFollowingBack.length
+    },
+    isComplete,
+    hitLimit: false,
+    hasMore: false,
+    nextCursor: null
+  };
 }
 
 function buildFollowingLookup(results) {
@@ -158,7 +188,7 @@ export function getMutualTargetState(target) {
   if (!target) return 'unknown';
   if (target.currentFollowing === false) return 'inactive';
   if (target.currentFollowedBy === true) return 'mutual';
-  if (target.currentFollowedBy === false && target.lastUnfollowedAfterMutualAt) {
+  if (target.currentFollowedBy === false && target.wasEverMutual) {
     return 'cancelled';
   }
   if (target.currentFollowedBy === false) return 'pending';
@@ -260,9 +290,12 @@ export async function setCachedResults(results) {
   const key = username.toLowerCase();
   const allCached = await get(STORAGE_KEYS.CACHED_RESULTS) || {};
   const timestamp = results.timestamp || Date.now();
+  const following = Array.isArray(results.following) ? results.following : [];
 
   allCached[key] = {
-    ...results,
+    user: results.user,
+    following,
+    isComplete: true,
     timestamp
   };
 
@@ -390,6 +423,14 @@ export async function addMutualTarget(accountUsername, user) {
 
   updateTargetProfile(existing, user);
   existing.updatedAt = now;
+  existing.currentFollowing = true;
+  existing.currentFollowedBy = Boolean(user.followedBy);
+  existing.lastCheckedAt = now;
+  if (existing.currentFollowedBy) {
+    existing.wasEverMutual = true;
+    existing.firstObservedMutualAt = existing.firstObservedMutualAt || now;
+    existing.lastObservedMutualAt = now;
+  }
   accountTargets[targetKey] = existing;
   store[accountKey] = accountTargets;
 
@@ -456,11 +497,21 @@ export async function prepareResultsWithMutualTracking(results) {
     return results;
   }
 
+  const derivedResults = buildDerivedResults(results);
   const accountKey = getAccountKey(results.user.screenName);
   const store = await getMutualTargetsStore();
   const accountTargets = { ...(store[accountKey] || {}) };
-  const followingLookup = buildFollowingLookup(results);
-  const resultTimestamp = results.timestamp || Date.now();
+  const followingLookup = buildFollowingLookup(derivedResults);
+  const resultTimestamp = derivedResults.timestamp || Date.now();
+  const isComplete = derivedResults.isComplete !== false;
+
+  if (!isComplete) {
+    return {
+      ...derivedResults,
+      mutualTracking: buildTrackingSummary(accountTargets)
+    };
+  }
+
   let changed = false;
 
   Object.values(accountTargets).forEach((target) => {
@@ -491,7 +542,7 @@ export async function prepareResultsWithMutualTracking(results) {
     }
 
     if (!alreadySyncedForThisResult) {
-      if (hadPreviousSync && previousFollowing !== false) {
+      if (hadPreviousSync) {
         if (previousFollowedBy === false && currentFollowing && currentFollowedBy) {
           appendTargetEvent(target, 'followed_back', resultTimestamp);
         }
@@ -500,6 +551,18 @@ export async function prepareResultsWithMutualTracking(results) {
           target.lastUnfollowedAfterMutualAt = resultTimestamp;
           appendTargetEvent(target, 'unfollowed_after_mutual', resultTimestamp);
         }
+      }
+
+      if (!hadPreviousSync && currentFollowing && currentFollowedBy && !target.firstObservedMutualAt) {
+        target.firstObservedMutualAt = resultTimestamp;
+      }
+
+      if (!hadPreviousSync && currentFollowing && currentFollowedBy) {
+        target.lastObservedMutualAt = resultTimestamp;
+      }
+
+      if (!currentFollowing && previousFollowing !== false) {
+        appendTargetEvent(target, 'no_longer_following', resultTimestamp);
       }
 
       target.lastSyncedResultTimestamp = resultTimestamp;
@@ -514,7 +577,7 @@ export async function prepareResultsWithMutualTracking(results) {
 
   const trackingSummary = buildTrackingSummary(accountTargets);
   return {
-    ...cloneResults(results),
+    ...derivedResults,
     mutualTracking: trackingSummary
   };
 }
